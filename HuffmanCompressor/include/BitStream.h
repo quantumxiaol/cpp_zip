@@ -12,6 +12,7 @@ class BitWriter {
 
   void writeBit(bool bit);
   void writeBits(const std::string& bits);
+  void writeCode(uint32_t bits, uint8_t len);
   uint8_t flush();
 
  private:

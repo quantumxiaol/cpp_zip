@@ -18,6 +18,26 @@ void BitWriter::writeBits(const std::string& bits) {
   }
 }
 
+void BitWriter::writeCode(uint32_t bits, uint8_t len) {
+  if (len == 0) {
+    return;
+  }
+  uint8_t local_buffer = buffer_;
+  uint8_t local_count = bit_count_;
+  for (int i = static_cast<int>(len) - 1; i >= 0; --i) {
+    bool bit = ((bits >> i) & 1U) != 0;
+    local_buffer = static_cast<uint8_t>((local_buffer << 1) | (bit ? 1 : 0));
+    local_count++;
+    if (local_count == 8) {
+      out_.put(static_cast<char>(local_buffer));
+      local_buffer = 0;
+      local_count = 0;
+    }
+  }
+  buffer_ = local_buffer;
+  bit_count_ = local_count;
+}
+
 uint8_t BitWriter::flush() {
   if (bit_count_ == 0) {
     return 0;

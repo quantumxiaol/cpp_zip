@@ -32,6 +32,11 @@ struct Node {
   bool isLeaf() const { return left == nullptr && right == nullptr; }
 };
 
+struct Code {
+  uint32_t bits;
+  uint8_t len;
+};
+
 struct NodeCompare {
   bool operator()(const Node* a, const Node* b) const {
     if (a->freq != b->freq) {
@@ -91,25 +96,38 @@ Node* buildTree(const std::array<uint32_t, 256>& freq) {
   return pq.top();
 }
 
-void buildCodeTable(Node* node,
-                    std::string& path,
-                    std::array<std::string, 256>& codes) {
+bool buildCodeTable(Node* node,
+                    uint32_t bits,
+                    uint8_t len,
+                    std::array<Code, 256>& codes) {
+  constexpr uint8_t kMaxCodeBits = 32;
   if (!node) {
-    return;
+    return true;
   }
 
   if (node->isLeaf()) {
-    codes[node->ch] = path.empty() ? "0" : path;
-    return;
+    if (len == 0) {
+      codes[node->ch] = {0U, 1};
+      return true;
+    }
+    if (len > kMaxCodeBits) {
+      return false;
+    }
+    codes[node->ch] = {bits, len};
+    return true;
   }
 
-  path.push_back('0');
-  buildCodeTable(node->left, path, codes);
-  path.pop_back();
+  if (len >= kMaxCodeBits) {
+    return false;
+  }
 
-  path.push_back('1');
-  buildCodeTable(node->right, path, codes);
-  path.pop_back();
+  if (!buildCodeTable(node->left, static_cast<uint32_t>(bits << 1),
+                      static_cast<uint8_t>(len + 1), codes)) {
+    return false;
+  }
+  return buildCodeTable(node->right,
+                        static_cast<uint32_t>((bits << 1) | 1U),
+                        static_cast<uint8_t>(len + 1), codes);
 }
 
 }  // namespace
@@ -161,14 +179,17 @@ bool Huffman::compressFile(const std::string& input_path,
     return out.good();
   }
 
-  std::array<std::string, 256> codes{};
-  std::string path;
-  buildCodeTable(root, path, codes);
+  std::array<Code, 256> codes{};
+  if (!buildCodeTable(root, 0U, 0, codes)) {
+    std::cerr << "Huffman code length exceeds 32 bits.\n";
+    freeTree(root);
+    return false;
+  }
 
   uint64_t total_bits = 0;
   for (size_t i = 0; i < freq.size(); ++i) {
     if (freq[i] > 0) {
-      total_bits += static_cast<uint64_t>(freq[i]) * codes[i].size();
+      total_bits += static_cast<uint64_t>(freq[i]) * codes[i].len;
     }
   }
   uint8_t padding = static_cast<uint8_t>((8 - (total_bits % 8)) % 8);
@@ -186,8 +207,8 @@ bool Huffman::compressFile(const std::string& input_path,
   while (in.read(buffer, sizeof(buffer)) || in.gcount() > 0) {
     std::streamsize count = in.gcount();
     for (std::streamsize i = 0; i < count; ++i) {
-      const std::string& code = codes[static_cast<unsigned char>(buffer[i])];
-      writer.writeBits(code);
+      const Code& code = codes[static_cast<unsigned char>(buffer[i])];
+      writer.writeCode(code.bits, code.len);
     }
   }
 
@@ -264,14 +285,25 @@ bool Huffman::decompressFile(const std::string& input_path,
   }
 
   if (root->isLeaf()) {
-    for (uint64_t i = 0; i < total_symbols; ++i) {
-      out.put(static_cast<char>(root->ch));
+    constexpr size_t kOutBufferSize = 1 << 16;
+    std::array<char, kOutBufferSize> out_buffer{};
+    out_buffer.fill(static_cast<char>(root->ch));
+    uint64_t remaining = total_symbols;
+    while (remaining > 0) {
+      size_t chunk = remaining > kOutBufferSize
+                         ? kOutBufferSize
+                         : static_cast<size_t>(remaining);
+      out.write(out_buffer.data(), static_cast<std::streamsize>(chunk));
+      remaining -= chunk;
     }
     freeTree(root);
     return out.good();
   }
 
   BitReader reader(in);
+  constexpr size_t kOutBufferSize = 1 << 16;
+  std::array<char, kOutBufferSize> out_buffer{};
+  size_t out_pos = 0;
   Node* current = root;
   uint64_t written = 0;
   bool bit = false;
@@ -288,10 +320,18 @@ bool Huffman::decompressFile(const std::string& input_path,
       return false;
     }
     if (current->isLeaf()) {
-      out.put(static_cast<char>(current->ch));
+      out_buffer[out_pos++] = static_cast<char>(current->ch);
+      if (out_pos == out_buffer.size()) {
+        out.write(out_buffer.data(), static_cast<std::streamsize>(out_pos));
+        out_pos = 0;
+      }
       written++;
       current = root;
     }
+  }
+
+  if (out_pos > 0) {
+    out.write(out_buffer.data(), static_cast<std::streamsize>(out_pos));
   }
 
   freeTree(root);
