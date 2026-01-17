@@ -50,19 +50,34 @@ uint8_t BitWriter::flush() {
   return padding;
 }
 
-BitReader::BitReader(std::istream& in) : in_(in), buffer_(0), bits_left_(0) {}
+  BitReader::BitReader(std::istream& in)
+      : in_(in),
+        buffer_(0),
+        bits_left_(0),
+        byte_buffer_{},
+        byte_pos_(0),
+        byte_count_(0) {}
 
-bool BitReader::readBit(bool& bit) {
-  if (bits_left_ == 0) {
-    char c = 0;
-    if (!in_.get(c)) {
-      return false;
+  bool BitReader::readBit(bool& bit) {
+    if (bits_left_ == 0) {
+      if (byte_pos_ == byte_count_) {
+        if (!fillBuffer()) {
+          return false;
+        }
+      }
+      buffer_ = byte_buffer_[byte_pos_++];
+      bits_left_ = 8;
     }
-    buffer_ = static_cast<uint8_t>(c);
-    bits_left_ = 8;
+    bit = (buffer_ & 0x80) != 0;
+    buffer_ = static_cast<uint8_t>(buffer_ << 1);
+    bits_left_--;
+    return true;
   }
-  bit = (buffer_ & 0x80) != 0;
-  buffer_ = static_cast<uint8_t>(buffer_ << 1);
-  bits_left_--;
-  return true;
-}
+
+  bool BitReader::fillBuffer() {
+    in_.read(reinterpret_cast<char*>(byte_buffer_.data()),
+            static_cast<std::streamsize>(byte_buffer_.size()));
+    byte_count_ = static_cast<size_t>(in_.gcount());
+    byte_pos_ = 0;
+    return byte_count_ > 0;
+  }

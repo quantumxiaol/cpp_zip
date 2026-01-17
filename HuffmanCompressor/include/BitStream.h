@@ -1,6 +1,7 @@
 #ifndef BITSTREAM_H
 #define BITSTREAM_H
 
+#include <array>
 #include <cstdint>
 #include <istream>
 #include <ostream>
@@ -28,9 +29,15 @@ class BitReader {
   bool readBit(bool& bit);
 
  private:
+  bool fillBuffer();
+
   std::istream& in_;
   uint8_t buffer_;
   uint8_t bits_left_;
+  static constexpr size_t kBufferSize = 64 * 1024;
+  std::array<uint8_t, kBufferSize> byte_buffer_;
+  size_t byte_pos_;
+  size_t byte_count_;
 };
 
 #endif
