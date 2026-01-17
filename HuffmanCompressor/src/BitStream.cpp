@@ -50,34 +50,50 @@ uint8_t BitWriter::flush() {
   return padding;
 }
 
-  BitReader::BitReader(std::istream& in)
-      : in_(in),
-        buffer_(0),
-        bits_left_(0),
-        byte_buffer_{},
-        byte_pos_(0),
-        byte_count_(0) {}
+BitReader::BitReader(std::istream& in)
+    : in_(in),
+      buffer_(0),
+      bits_count_(0),
+      chunk_buffer_{},
+      chunk_pos_(0),
+      chunk_size_(0) {}
 
-  bool BitReader::readBit(bool& bit) {
-    if (bits_left_ == 0) {
-      if (byte_pos_ == byte_count_) {
-        if (!fillBuffer()) {
-          return false;
-        }
+bool BitReader::fillBuffer() {
+  in_.read(reinterpret_cast<char*>(chunk_buffer_.data()),
+           static_cast<std::streamsize>(chunk_buffer_.size()));
+  chunk_size_ = static_cast<size_t>(in_.gcount());
+  chunk_pos_ = 0;
+  return chunk_size_ > 0;
+}
+
+bool BitReader::ensureBits(int count) {
+  while (bits_count_ < count) {
+    if (chunk_pos_ == chunk_size_) {
+      if (!fillBuffer()) {
+        break;
       }
-      buffer_ = byte_buffer_[byte_pos_++];
-      bits_left_ = 8;
     }
-    bit = (buffer_ & 0x80) != 0;
-    buffer_ = static_cast<uint8_t>(buffer_ << 1);
-    bits_left_--;
-    return true;
+    uint8_t byte = chunk_buffer_[chunk_pos_++];
+    buffer_ |= static_cast<uint64_t>(byte) << (56 - bits_count_);
+    bits_count_ += 8;
   }
+  return bits_count_ >= count;
+}
 
-  bool BitReader::fillBuffer() {
-    in_.read(reinterpret_cast<char*>(byte_buffer_.data()),
-            static_cast<std::streamsize>(byte_buffer_.size()));
-    byte_count_ = static_cast<size_t>(in_.gcount());
-    byte_pos_ = 0;
-    return byte_count_ > 0;
+uint8_t BitReader::peek8Bits() const {
+  return static_cast<uint8_t>(buffer_ >> 56);
+}
+
+void BitReader::consume(int count) {
+  buffer_ <<= count;
+  bits_count_ -= count;
+}
+
+bool BitReader::readBit(bool& bit) {
+  if (!ensureBits(1)) {
+    return false;
   }
+  bit = (buffer_ & 0x8000000000000000ULL) != 0;
+  consume(1);
+  return true;
+}

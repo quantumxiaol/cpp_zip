@@ -37,6 +37,11 @@ struct Code {
   uint8_t len;
 };
 
+struct TableEntry {
+  uint8_t ch = 0;
+  uint8_t len = 0;
+};
+
 struct NodeCompare {
   bool operator()(const Node* a, const Node* b) const {
     if (a->freq != b->freq) {
@@ -128,6 +133,45 @@ bool buildCodeTable(Node* node,
   return buildCodeTable(node->right,
                         static_cast<uint32_t>((bits << 1) | 1U),
                         static_cast<uint8_t>(len + 1), codes);
+}
+
+void buildLookupTable(Node* node,
+                      uint32_t bits,
+                      uint8_t depth,
+                      std::array<TableEntry, 256>& table) {
+  if (!node) {
+    return;
+  }
+
+  if (node->isLeaf()) {
+    if (depth == 0) {
+      for (auto& entry : table) {
+        entry.ch = node->ch;
+        entry.len = 1;
+      }
+      return;
+    }
+    if (depth <= 8) {
+      uint8_t shift = static_cast<uint8_t>(8 - depth);
+      uint32_t start = bits << shift;
+      uint32_t end = (bits + 1U) << shift;
+      for (uint32_t i = start; i < end; ++i) {
+        table[i].ch = node->ch;
+        table[i].len = depth;
+      }
+    }
+    return;
+  }
+
+  if (depth >= 8) {
+    return;
+  }
+
+  buildLookupTable(node->left, static_cast<uint32_t>(bits << 1),
+                   static_cast<uint8_t>(depth + 1), table);
+  buildLookupTable(node->right,
+                   static_cast<uint32_t>((bits << 1) | 1U),
+                   static_cast<uint8_t>(depth + 1), table);
 }
 
 }  // namespace
@@ -300,33 +344,54 @@ bool Huffman::decompressFile(const std::string& input_path,
     return out.good();
   }
 
-  BitReader reader(in);
   constexpr size_t kOutBufferSize = 1 << 16;
   std::array<char, kOutBufferSize> out_buffer{};
   size_t out_pos = 0;
-  Node* current = root;
   uint64_t written = 0;
-  bool bit = false;
+
+  std::array<TableEntry, 256> table{};
+  buildLookupTable(root, 0U, 0, table);
+
+  BitReader reader(in);
   while (written < total_symbols) {
-    if (!reader.readBit(bit)) {
-      std::cerr << "Unexpected end of compressed data.\n";
-      freeTree(root);
-      return false;
-    }
-    current = bit ? current->right : current->left;
-    if (!current) {
-      std::cerr << "Corrupted Huffman tree traversal.\n";
-      freeTree(root);
-      return false;
-    }
-    if (current->isLeaf()) {
-      out_buffer[out_pos++] = static_cast<char>(current->ch);
-      if (out_pos == out_buffer.size()) {
-        out.write(out_buffer.data(), static_cast<std::streamsize>(out_pos));
-        out_pos = 0;
+    if (reader.ensureBits(8)) {
+      uint8_t peek_bits = reader.peek8Bits();
+      const TableEntry& entry = table[peek_bits];
+      if (entry.len != 0) {
+        out_buffer[out_pos++] = static_cast<char>(entry.ch);
+        if (out_pos == out_buffer.size()) {
+          out.write(out_buffer.data(), static_cast<std::streamsize>(out_pos));
+          out_pos = 0;
+        }
+        written++;
+        reader.consume(entry.len);
+        continue;
       }
-      written++;
-      current = root;
+    }
+
+    Node* current = root;
+    bool bit = false;
+    while (true) {
+      if (!reader.readBit(bit)) {
+        std::cerr << "Unexpected end of compressed data.\n";
+        freeTree(root);
+        return false;
+      }
+      current = bit ? current->right : current->left;
+      if (!current) {
+        std::cerr << "Corrupted Huffman tree traversal.\n";
+        freeTree(root);
+        return false;
+      }
+      if (current->isLeaf()) {
+        out_buffer[out_pos++] = static_cast<char>(current->ch);
+        if (out_pos == out_buffer.size()) {
+          out.write(out_buffer.data(), static_cast<std::streamsize>(out_pos));
+          out_pos = 0;
+        }
+        written++;
+        break;
+      }
     }
   }
 

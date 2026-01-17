@@ -26,18 +26,21 @@ class BitReader {
  public:
   explicit BitReader(std::istream& in);
 
+  bool ensureBits(int count);
+  uint8_t peek8Bits() const;
+  void consume(int count);
   bool readBit(bool& bit);
 
  private:
   bool fillBuffer();
 
   std::istream& in_;
-  uint8_t buffer_;
-  uint8_t bits_left_;
+  uint64_t buffer_;
+  int bits_count_;
   static constexpr size_t kBufferSize = 64 * 1024;
-  std::array<uint8_t, kBufferSize> byte_buffer_;
-  size_t byte_pos_;
-  size_t byte_count_;
+  std::array<uint8_t, kBufferSize> chunk_buffer_;
+  size_t chunk_pos_;
+  size_t chunk_size_;
 };
 
 #endif
